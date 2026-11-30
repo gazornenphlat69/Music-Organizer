@@ -69,7 +69,7 @@ Dependencies: `tqdm mutagen musicbrainzngs flask`; optional `send2trash plexapi 
 - When killing a test server by matching the command line, don't use a pattern that also matches your own shell command (it kills itself).
 
 ## Testing
-- Test suite: `python -m pytest -q` (62 tests). Test with synthetic audio from ffmpeg (`-f lavfi -i sine=...` with `-metadata` tags) in a scratch folder, with a settings file pointing the output folders there.
+- Test suite: `python -m pytest -q` (the count changes; CI runs it on every push). Test with synthetic audio from ffmpeg (`-f lavfi -i sine=...` with `-metadata` tags) in a scratch folder, with a settings file pointing the output folders there.
 - **Web:** run the server and drive `/api/*` with curl. Listen on `/api/events` to check events. Check layout with Playwright screenshots at 1280 px and 390 px wide.
 - **Tk:** run under Xvfb (Python with Tk) and screenshot each notebook tab.
 - **Not yet tested:** Windows, a real Plex server, live MusicBrainz and Discogs. Say so when relevant.

@@ -30,7 +30,7 @@ import:
 
 match:
   # Distance: 0.0 = perfect, 1.0 = nothing alike.
-  strong_rec_thresh: 0.15   # auto-apply at <= 0.15 (default 0.04). 0.25 was loose enough to write
+  strong_rec_thresh: 0.10   # auto-apply at <= 0.10 (default 0.04). 0.25 was loose enough to write
                             # wrong-edition or wrong-album tags into files in quiet mode.
   medium_rec_thresh: 0.25   # used by interactive imports (--from-logfile) to suggest candidates
   rec_gap_thresh: 0.25

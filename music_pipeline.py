@@ -73,8 +73,20 @@ DELETE_DIR = LIBRARY_ROOT / "sort_script" / "aaa_delete"
 SUPPORTED_EXTENSIONS = {'.mp3', '.m4a', '.flac'}
 
 MB_APP_NAME = "LeftoverCleanupScript"
-MB_APP_VERSION = "3.0"
-MB_CONTACT = "your-email-or-project-url-here"   # <-- fill in (or set it in Settings)
+def _read_app_version() -> str:
+    """The version lives in pyproject.toml; CLI, MusicBrainz user-agent and package metadata all use it."""
+    try:
+        text = Path(__file__).with_name("pyproject.toml").read_text(encoding="utf-8")
+        m = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
+        return m.group(1) if m else "unknown"
+    except OSError:
+        return "unknown"
+
+
+APP_VERSION = _read_app_version()
+MB_APP_VERSION = APP_VERSION
+PLACEHOLDER_CONTACT = "your-email-or-project-url-here"
+MB_CONTACT = PLACEHOLDER_CONTACT   # set via --contact, the Settings tab, or here
 DISCOGS_TOKEN = os.environ.get("DISCOGS_TOKEN", "")   # set in Settings; goes into the beets config
 MB_MIN_SCORE = 90                 # accept a search result on score alone
 MB_MIN_SCORE_COUNTS_MATCH = 70    # accept a lower score when disc + track counts fit the folder exactly
@@ -94,7 +106,7 @@ BEET_IMPORT_LOG = Path(__file__).with_name("beet_import_log.txt")   # pipeline-s
 # beets' own settings. config.yaml is a template: its __BEETS_*__ tokens are filled from these values
 # into beets_runtime_config.yaml, which is passed to beet with -c.
 BEETS_DIR = LIBRARY_ROOT / "beets"
-BEETS_LIBRARY = Path.home() / "data" / "musiclibrary-7-2c-2026.db"
+BEETS_LIBRARY = Path.home() / "data" / "musiclibrary.db"
 BEETS_IMPORT_LOG = BEETS_DIR / "import.log"
 BEETS_CONFIG_TEMPLATE = Path(__file__).with_name("config.yaml")
 BEETS_RUNTIME_CONFIG = Path(__file__).with_name("beets_runtime_config.yaml")
@@ -102,6 +114,11 @@ BEETS_RUNTIME_CONFIG = Path(__file__).with_name("beets_runtime_config.yaml")
 PROTECTED_DIRS = (COMPLETE_DIR, INCOMPLETE_DIR, DELETE_DIR, CUE_DEST)
 
 DRY_RUN = False   # set by --dry-run
+TRASH_DELETES = False   # set by --trash (CLI). The desktop/web apps route deletes through their own logged_act.
+try:
+    from send2trash import send2trash as _send2trash
+except ImportError:
+    _send2trash = None
 
 
 def act(desc: str, fn, *a, **kw):
@@ -109,6 +126,8 @@ def act(desc: str, fn, *a, **kw):
     if DRY_RUN:
         print(f"  [DRY RUN] {desc}")
         return None
+    if TRASH_DELETES and fn is os.remove and _send2trash is not None:
+        return _send2trash(str(a[0]))
     return fn(*a, **kw)
 
 
@@ -683,10 +702,31 @@ def _save_json(path: Path, data) -> None:
     tmp.replace(path)                    # atomic: a crash can't corrupt the file
 
 
+MB_CACHE_TTL_DAYS = 90   # a wrong "no release fits" from an outage must not be served forever
+_mb_cache_ts: dict = {}
+
+
 def load_cache() -> None:
-    global _mb_cache, _manual
-    _mb_cache = _load_json(CACHE_FILE)
+    global _mb_cache, _manual, _mb_cache_ts
+    raw = _load_json(CACHE_FILE)
+    stamps = raw.pop("__ts__", {}) if isinstance(raw, dict) else {}
+    cutoff = time.time() - MB_CACHE_TTL_DAYS * 86400
+    # entries with no timestamp (written before expiry existed) are dropped once, then re-fetched
+    kept = {k: v for k, v in raw.items() if isinstance(stamps.get(k), (int, float)) and stamps[k] >= cutoff}
+    _mb_cache = kept
+    _mb_cache_ts = {k: stamps[k] for k in kept}
     _manual = _load_json(MANUAL_MATCHES_FILE)
+
+
+def clear_mb_cache() -> None:
+    """Forget every cached MusicBrainz answer (used by --clear-mb-cache and the web app)."""
+    global _mb_cache, _mb_cache_ts, _cache_dirty
+    with _cache_lock:
+        _mb_cache, _mb_cache_ts, _cache_dirty = {}, {}, False
+    try:
+        CACHE_FILE.unlink(missing_ok=True)
+    except OSError as e:
+        print(f"  Warning: could not delete {CACHE_FILE}: {e}")
 
 
 def save_cache() -> None:
@@ -695,7 +735,7 @@ def save_cache() -> None:
         return
     try:
         with _cache_lock:
-            _save_json(CACHE_FILE, _mb_cache)
+            _save_json(CACHE_FILE, {**_mb_cache, '__ts__': _mb_cache_ts})
             _cache_dirty = False
     except Exception as e:
         print(f"  Warning: could not save MusicBrainz cache: {e}")
@@ -705,6 +745,7 @@ def _cache_put(key, value):
     global _cache_dirty
     with _cache_lock:
         _mb_cache[key] = value
+        _mb_cache_ts[key] = time.time()
         _cache_dirty = True
 
 
@@ -744,7 +785,10 @@ def _disc_map_from_media(media: list) -> dict | None:
     """{disc number: track count}; bonus DVD/Blu-ray discs are skipped but keep their numbering."""
     out = {}
     for i, m in enumerate(media, 1):
-        pos = int(m.get('position') or i)
+        try:
+            pos = int(m.get('position') or i)
+        except (TypeError, ValueError):
+            pos = i   # malformed position from MusicBrainz: fall back to the medium's index
         if any(v in str(m.get('format') or "").lower() for v in VIDEO_MEDIA):
             continue
         try:
@@ -1022,10 +1066,32 @@ def write_beets_runtime_config(dir_: Path, library: Path, import_log: Path, disc
     return BEETS_RUNTIME_CONFIG
 
 
+def preview_beets(source: Path) -> None:
+    """Dry-run preview of the beets pass: runs beets with --pretend, which reports matches without moving files."""
+    print("  [DRY RUN] beets preview (pretend mode, nothing is moved or written):")
+    try:
+        BEETS_DIR.mkdir(parents=True, exist_ok=True)
+        BEETS_IMPORT_LOG.parent.mkdir(parents=True, exist_ok=True)
+        BEETS_LIBRARY.parent.mkdir(parents=True, exist_ok=True)
+        cfg = write_beets_runtime_config(BEETS_DIR, BEETS_LIBRARY, BEETS_IMPORT_LOG, DISCOGS_TOKEN)
+        res = subprocess.run([BEET_EXECUTABLE, "-c", str(cfg), "import", "--pretend", "-q", str(source)],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             stdin=subprocess.DEVNULL, timeout=900)
+        lines = [ln for ln in (res.stdout + res.stderr).splitlines() if ln.strip()]
+        for ln in lines[-60:]:
+            print(f"    {ln}")
+        if not lines:
+            print("    (beets printed nothing; run without --dry-run to see its output live)")
+    except FileNotFoundError:
+        print(f"  ❌ '{BEET_EXECUTABLE}' not found on PATH; no beets preview.")
+    except subprocess.TimeoutExpired:
+        print("  ⚠ beets preview timed out after 15 minutes.")
+
+
 def run_beets_first_pass(source: Path) -> None:
     print(f"\n🎧 Running beets first pass on: {source}")
     if DRY_RUN:
-        print("  [DRY RUN] skipping beets (it would move files).")
+        preview_beets(source)
         return
     total_tracks, total_albums = _beets_totals(source)
     if not total_tracks:
@@ -1248,7 +1314,11 @@ def process_folder(folder: Path, music_files: list[Path], stats: dict,
     complete, source = False, "none (missing artist/album/track/disc tags)"
     match = {'result': None, 'candidates': []}
     if has_lookup_tags and discs:
-        match = find_release(artist, album, discs, info['mbid'], info['titles'])
+        try:
+            match = find_release(artist, album, discs, info['mbid'], info['titles'])
+        except Exception as e:
+            print(f"  ⚠ MusicBrainz lookup failed for {folder.name}: {e}; sending it to Review")
+            match = {'result': None, 'release': None, 'how': f'lookup error: {e}'}
         if match['result'] is not None:
             rel = match['release']
             complete = match['result']
@@ -1288,11 +1358,11 @@ def process_folder(folder: Path, music_files: list[Path], stats: dict,
             except Exception as e:
                 print(f"  Error moving folder {src_dir.name}: {e}")
     for item in folder.iterdir():
-        if item.is_file():
-            try:
-                shutil.move(str(item), str(dest / item.name))
-            except Exception as e:
-                print(f"  Error moving {item.name}: {e}")
+        # Move subfolders too (Scans/, Cover/...) so nothing is left orphaned in the source tree.
+        try:
+            shutil.move(str(item), str(dest / item.name))
+        except Exception as e:
+            print(f"  Error moving {item.name}: {e}")
     print(f"  Result: -> {dest}")
 
     if not match.get('result'):          # anything MusicBrainz didn't confirm goes to the Review tab
@@ -1391,7 +1461,7 @@ def run_cleanup(source: Path) -> None:
 # =============================================================================
 
 def main() -> None:
-    global DRY_RUN, AAC_BITRATE, MB_CONTACT
+    global DRY_RUN, AAC_BITRATE, MB_CONTACT, TRASH_DELETES
     ap = argparse.ArgumentParser(description="Convert FLAC to M4A, then dedup/verify/sort the folder.")
     ap.add_argument("folder", nargs="?", help="Music folder (prompted if omitted)")
     ap.add_argument("-y", "--non-interactive", action="store_true",
@@ -1402,9 +1472,23 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", help="Show what would happen; change nothing")
     ap.add_argument("--contact", help="MusicBrainz contact (email or project URL)")
     ap.add_argument("--bitrate", help="AAC bitrate for conversion (default 256k)")
-    ap.add_argument("--version", action="version", version="Music Organizer 3.0")
+    ap.add_argument("--trash", action="store_true",
+                    help="Send deletes to the Recycle Bin instead of removing them permanently (needs send2trash)")
+    ap.add_argument("--clear-mb-cache", action="store_true", help="Forget cached MusicBrainz answers and exit")
+    ap.add_argument("--version", action="version", version=f"Music Organizer {APP_VERSION}")
     args = ap.parse_args()
+    if args.clear_mb_cache:
+        clear_mb_cache()
+        print("MusicBrainz cache cleared.")
+        return
     DRY_RUN = args.dry_run
+    if args.trash:
+        if _send2trash is None:
+            print("❌ --trash needs send2trash: pip install send2trash")
+            sys.exit(1)
+        TRASH_DELETES = True
+    elif _send2trash is not None:
+        print("Note: deletes are permanent. Pass --trash to send them to the Recycle Bin.")
     if args.contact:
         MB_CONTACT = args.contact
     if args.bitrate:
@@ -1414,6 +1498,10 @@ def main() -> None:
             musicbrainzngs.set_useragent(MB_APP_NAME, MB_APP_VERSION, MB_CONTACT)
         except Exception:
             pass
+    if not args.skip_cleanup and (not MB_CONTACT.strip() or MB_CONTACT == PLACEHOLDER_CONTACT):
+        print("❌ Set a MusicBrainz contact before the cleanup stage: --contact you@example.com "
+              "(or edit MB_CONTACT in music_pipeline.py). MusicBrainz may throttle anonymous clients.")
+        sys.exit(1)
 
     raw = args.folder
     while not raw or not Path(raw.strip().strip('"\'')).is_dir():

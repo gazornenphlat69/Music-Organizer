@@ -73,8 +73,8 @@ def test_lookup_uses_get_then_falls_back_to_search_with_duration_check(monkeypat
         if path == "get":
             return None                       # 404: exact match not found
         return [
-            {"id": 1, "duration": 200, "plainLyrics": "wrong length"},
-            {"id": 2, "duration": 181, "plainLyrics": PLAIN},
+            {"id": 1, "duration": 200, "albumName": "Album", "plainLyrics": "wrong length"},
+            {"id": 2, "duration": 181, "albumName": "Album", "plainLyrics": PLAIN},
         ]
 
     monkeypatch.setattr(core, "_lrclib_get_json", fake_json)
@@ -82,6 +82,23 @@ def test_lookup_uses_get_then_falls_back_to_search_with_duration_check(monkeypat
 
     assert hit["id"] == 2
     assert [c[0] for c in calls] == ["get", "search"]
+
+
+def test_search_fallback_requires_album_match(monkeypatch):
+    def fake_json(path, params, timeout=15):
+        if path == "get":
+            return None
+        return [{"id": 9, "duration": 180, "albumName": "Different Album", "plainLyrics": "another artist's Intro"}]
+
+    monkeypatch.setattr(core, "_lrclib_get_json", fake_json)
+    assert core.lrclib_lookup("Band", "Intro", "Album", duration=180) is None
+
+
+def test_search_fallback_disabled_without_album(monkeypatch):
+    monkeypatch.setattr(core, "_lrclib_get_json",
+                        lambda path, params, timeout=15: None if path == "get" else
+                        [{"id": 9, "duration": 180, "albumName": "Album", "plainLyrics": PLAIN}])
+    assert core.lrclib_lookup("Band", "Intro", "", duration=180) is None
 
 
 def test_lookup_returns_none_without_artist_or_title(monkeypatch):
