@@ -31,3 +31,14 @@ _stub_if_missing("musicbrainzngs", set_useragent=lambda *a, **k: None,
                  set_rate_limit=lambda *a, **k: None)
 _stub_if_missing("tqdm", tqdm=type("tqdm", (), {}))
 _stub_if_missing("mutagen")
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolated_settings(tmp_path, monkeypatch):
+    """Point the shared settings file at a temp path so tests never read or write the user's real settings."""
+    import toolkit_core
+    monkeypatch.setattr(toolkit_core, "SETTINGS_FILE", tmp_path / "music_toolkit_settings.json")
+    yield

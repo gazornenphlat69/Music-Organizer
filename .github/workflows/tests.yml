@@ -18,6 +18,10 @@ jobs:
           pip install -r requirements-dev.txt
       - name: Lint (Python)
         run: python -m py_compile music_pipeline.py toolkit_core.py music_toolkit.py toolkit_web.py
+      - name: Lint (Python)
+        run: |
+          python -m pip install pyflakes
+          python -m pyflakes *.py tests/*.py
       - name: Lint (JS)
         run: node --check web/app.js
       - name: Run tests

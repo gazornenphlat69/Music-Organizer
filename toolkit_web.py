@@ -550,6 +550,13 @@ def lyrics_get():
                    progress=JOBS["lyrics"].progress, apply=LYRICS["apply"])
 
 
+@app.post("/api/mb-cache/clear")
+@locked
+def mb_cache_clear():
+    mp.clear_mb_cache()
+    return jsonify(ok=True)
+
+
 # =============================================================================
 # Review
 # =============================================================================
@@ -1000,12 +1007,12 @@ def index():
         # doesn't stay in the address bar or browser history.
         resp = redirect("/")
         resp.headers["Cache-Control"] = "no-store"
-        resp.set_cookie("mt_token", ACCESS_TOKEN, httponly=True, samesite="Strict", max_age=60 * 60 * 24 * 30)
+        resp.set_cookie("mt_token", ACCESS_TOKEN, httponly=True, samesite="Strict", max_age=60 * 60 * 12)
         return resp
     resp = send_from_directory(WEB_DIR, "index.html")
     resp.headers["Cache-Control"] = "no-cache"
     if ACCESS_TOKEN:
-        resp.set_cookie("mt_token", ACCESS_TOKEN, httponly=True, samesite="Strict", max_age=60 * 60 * 24 * 30)
+        resp.set_cookie("mt_token", ACCESS_TOKEN, httponly=True, samesite="Strict", max_age=60 * 60 * 12)
     return resp
 
 

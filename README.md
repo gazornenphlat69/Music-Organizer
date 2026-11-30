@@ -114,6 +114,10 @@ The settings file and history logs are generated at runtime and should not be co
   - duplicate files
   - Plex file/folder cleanup
 - If `send2trash` is not installed, the Recycle Bin option is disabled rather than silently falling back to permanent deletion.
+- **Command line:** deletes are permanent unless you pass `--trash` (which needs `send2trash`). The CLI prints a note when `send2trash` is installed but `--trash` is not given.
+- **MusicBrainz contact:** the cleanup stage refuses to run until a contact is set, with `--contact you@example.com` or `MB_CONTACT` in `music_pipeline.py`. The desktop and web apps set it in Settings.
+- **MusicBrainz cache:** answers expire after 90 days. `--clear-mb-cache` (or `POST /api/mb-cache/clear` in the web app) forgets them all.
+- **Dry run and beets:** a dry run now shows beets' `--pretend` output, so you can see what the beets pass would match before it moves anything.
 - **Only empty folders are removed** after cleanup. A folder containing unsupported audio (WAV, OGG, APE, etc.), `Scans/`, artwork, `.cue` files, or notes is left in place.
 - **One pipeline at a time:** the CLI, desktop app, and web app share `music_pipeline.lock`. A second pipeline is refused with a clear message instead of overwriting the first run's state.
 - The pipeline runs beets first if enabled. Beets can move and reorganize files itself, so run a dry run before enabling it on a real library.
@@ -139,7 +143,7 @@ A whole missing disc is also caught: if MusicBrainz only finds releases whose di
 
 ## Screenshots
 
-Web app (screenshots predate the Midnight Categorical restyle):
+Web app (screenshots are from before the Midnight Categorical restyle and will be re-captured):
 
 | Pipeline | Duplicates |
 | --- | --- |
@@ -188,7 +192,7 @@ The suite covers tag/path parsing, gap detection, completeness checks, folder gr
 ## Known limitations
 
 - Output paths default to `M:\...`; set them before the first real run.
-- `MB_CONTACT` in `music_pipeline.py` is a placeholder. Fill it in so MusicBrainz can identify the client.
-- The web app uses Flask's development server. For long-running LAN use, put it behind a production WSGI server such as Waitress.
-- The web access token is carried in the URL; do not share the `--lan` link.
-- Running different jobs (e.g. duplicates and the pipeline) at the same time in both front ends is possible; only the pipeline is locked.
+- The cleanup stage refuses to run while `MB_CONTACT` is the placeholder. Set it with `--contact`, in Settings, or in `music_pipeline.py`.
+- The web app is served by Waitress when it is installed (`pip install waitress`). Without it, it falls back to Flask's development server.
+- The `--lan` link is bearer-equivalent to your files: anyone with it can move and delete them. The token is printed in the terminal and changes every time the server starts. Set `MUSIC_TOOLKIT_TOKEN` to choose one yourself. Passing `--token` works, but puts the token in your shell history. The browser cookie lasts 12 hours.
+- Every background job and the quick endpoints that change files take the shared lock, so they cannot overlap a pipeline run. The lock is not yet applied to the command line's live actions from other processes beyond `music_pipeline.lock`.

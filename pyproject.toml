@@ -4,21 +4,21 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "music-organizer"
-version = "0.1.0"
+version = "3.0.0"
 description = "FLAC -> M4A conversion, cleanup, MusicBrainz verification, duplicate and Plex dedup tools"
 requires-python = ">=3.10"
 dependencies = [
-    "tqdm>=4.66",
-    "mutagen>=1.47",
-    "musicbrainzngs>=0.7",
+    "tqdm>=4.66,<5",
+    "mutagen>=1.47,<2",
+    "musicbrainzngs>=0.7,<1",
 ]
 
 [project.optional-dependencies]
-web = ["flask>=3.0"]
-plex = ["plexapi>=4.15"]
-fingerprint = ["pyacoustid>=1.3"]
-trash = ["send2trash>=1.8"]
-dev = ["flask>=3.0", "pytest>=8.0"]
+web = ["flask>=3.0,<4"]
+plex = ["plexapi>=4.15,<5"]
+fingerprint = ["pyacoustid>=1.3,<2"]
+trash = ["send2trash>=1.8,<2"]
+dev = ["flask>=3.0,<4", "pytest>=8.0"]
 
 [project.scripts]
 music-pipeline = "music_pipeline:main"

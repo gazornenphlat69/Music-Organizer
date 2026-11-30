@@ -93,8 +93,9 @@ class History:
                 self.folder.mkdir(parents=True, exist_ok=True)
                 with open(self.path(), "a", encoding="utf-8") as f:
                     f.write(f"{time.strftime('%H:%M:%S')}\t{tab}\t{action}\t{detail}\n")
-        except Exception:
-            pass
+        except Exception as e:
+            # The history log is the audit trail for every move and delete: say so when it can't be written.
+            print(f"  ⚠ history log not written ({self.path()}): {e}", file=sys.stderr)
 
 
 class QueueWriter:
@@ -577,7 +578,10 @@ def plan_group(parts, opts):
         suf = lambda i: bool(COPY_SUFFIX_RE.search(os.path.splitext(name(i))[0]))  # noqa
         apply([i for i in remaining if not suf(i)], [i for i in remaining if suf(i)], lambda i, k: "copy suffix (.N)")
 
-    if opts["tags"] and len(remaining) > 1:
+    # Only act on filename tags when the resolution of every remaining copy is known; otherwise an untagged
+    # copy of unknown quality could win over a tagged 1080p copy.
+    known_res = all(resolution_rank(parts[i]["res"]) for i in remaining)
+    if opts["tags"] and len(remaining) > 1 and known_res:
         tags = [t.lower() for t in opts["tags"]]
         hit = lambda i: next((t for t in tags if t in name(i).lower()), None)  # noqa
         apply([i for i in remaining if not hit(i)], [i for i in remaining if hit(i)],
@@ -1179,9 +1183,13 @@ def lrclib_lookup(artist, title, album="", duration=None):
     hit = _lrclib_get_json("get", get_params)
     if hit and _has_text(hit):
         return hit
+    if not album:
+        return None   # without an album to confirm against, only the exact /get match is trusted
     for cand in _lrclib_get_json("search", base) or []:
         if not _has_text(cand):
             continue
+        if (cand.get("albumName") or "").strip().lower() != album.strip().lower():
+            continue   # common titles ("Intro", "Home") match other artists' songs; require the album too
         d = cand.get("duration")
         if duration and d is not None and abs(float(d) - float(duration)) > LYRICS_DURATION_TOLERANCE_S:
             continue
