@@ -590,6 +590,26 @@ def plan_group(parts, opts):
     return set(reasons), reasons, "" if len(remaining) == 1 else "needs review"
 
 
+PLEX_PAGE_SIZE = 200   # items per Plex request; keeps each response small on big libraries
+
+
+def _plex_load_section(sec, cancel, progress=None):
+    """Fetch every item of a section in pages instead of one huge response.
+
+    Stops early (returning what it has) when ``cancel`` is set."""
+    libtype = "movie" if sec.TYPE == "movie" else "episode"
+    items, start = [], 0
+    while not cancel.is_set():
+        batch = sec.search(libtype=libtype, container_start=start, container_size=PLEX_PAGE_SIZE)
+        items.extend(batch)
+        start += len(batch)
+        if progress:
+            progress(len(items))
+        if len(batch) < PLEX_PAGE_SIZE:
+            break
+    return items
+
+
 def plex_scan(sel, opts, min_diff, want_orphans, progress, cancel, to_local, to_plex, log=None):
     """Scan Plex sections for duplicate media. Returns (groups, orphans).
 
@@ -604,7 +624,9 @@ def plex_scan(sel, opts, min_diff, want_orphans, progress, cancel, to_local, to_
         if cancel.is_set():
             break
         progress(si, len(sel), f"Loading '{sec.title}'…")
-        items = sec.all() if sec.TYPE == "movie" else sec.search(libtype="episode")
+        items = _plex_load_section(sec, cancel, lambda n: progress(n, max(n, 1), f"Loading '{sec.title}' {n} items…"))
+        if cancel.is_set():
+            break
         known = set()
         for n, it in enumerate(items):
             if cancel.is_set():
